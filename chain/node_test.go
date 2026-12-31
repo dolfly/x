@@ -29,7 +29,13 @@ func (t *testTransport) Handshake(ctx context.Context, conn net.Conn) (net.Conn,
 }
 
 func (t *testTransport) Connect(ctx context.Context, conn net.Conn, network, address string) (net.Conn, error) {
-	return nil, errors.New("not implemented")
+	// Mirror the direct connector: drop the transport conn and dial the
+	// target address directly, so probeNode's end-to-end Connect step can
+	// reach a probe target distinct from the node addr.
+	if conn != nil {
+		conn.Close()
+	}
+	return t.dialer.DialContext(ctx, network, address)
 }
 
 func (t *testTransport) Bind(ctx context.Context, conn net.Conn, network, address string, opts ...connector.BindOption) (net.Listener, error) {
@@ -41,6 +47,20 @@ func (t *testTransport) Multiplex() bool { return false }
 func (t *testTransport) Options() *chain.TransportOptions { return &t.options }
 
 func (t *testTransport) Copy() chain.Transporter { return t }
+
+// acceptAndClose accepts and immediately closes connections until the
+// listener is closed, so probes can succeed at the TCP connect level.
+func acceptAndClose(l net.Listener) {
+	for {
+		conn, err := l.Accept()
+		if err != nil {
+			return
+		}
+		if conn != nil {
+			conn.Close()
+		}
+	}
+}
 
 func TestNodeProbeTCP(t *testing.T) {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -90,6 +110,52 @@ func TestNodeProbeTCP(t *testing.T) {
 	}
 	if node.Marker().Count() == 0 {
 		t.Error("expected marker count > 0 after failure")
+	}
+
+	node.Close()
+}
+
+func TestNodeProbeConnectTarget(t *testing.T) {
+	// nodeL is the node's own address and stays up for the whole test.
+	nodeL, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nodeL.Close()
+	go acceptAndClose(nodeL)
+
+	// targetL is the end-to-end probe target (cfg.Addr), distinct from node.Addr.
+	targetL, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer targetL.Close()
+	go acceptAndClose(targetL)
+
+	tr := &testTransport{dialer: &net.Dialer{Timeout: 2 * time.Second}}
+	node := chain.NewNode("test", nodeL.Addr().String(), chain.TransportNodeOption(tr))
+
+	cfg := &chain.ProbeConfig{
+		Type:     chain.ProbeTypeTCP,
+		Addr:     targetL.Addr().String(),
+		Interval: 100 * time.Millisecond,
+		Timeout:  2 * time.Second,
+	}
+
+	StartNodeProbe(node, cfg, xlogger.Nop())
+	time.Sleep(300 * time.Millisecond)
+
+	if pr := node.ProbeResult(); pr == nil || !pr.Success {
+		t.Fatalf("expected success while target is up, got %+v", pr)
+	}
+
+	// Bring the target down: the probe must now fail even though the node
+	// addr is still reachable, proving it connects to cfg.Addr, not node.Addr.
+	targetL.Close()
+	time.Sleep(300 * time.Millisecond)
+
+	if pr := node.ProbeResult(); pr == nil || pr.Success {
+		t.Fatalf("expected failure after target down, got %+v", pr)
 	}
 
 	node.Close()
