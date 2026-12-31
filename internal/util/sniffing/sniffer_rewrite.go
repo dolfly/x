@@ -41,5 +41,5 @@ func (h *Sniffer) handleUpgradeResponse(ctx context.Context, rw, cc io.ReadWrite
 		return h.sniffingWebsocketFrame(ctx, rw, cc, ro, log)
 	}
 
-	return xnet.Pipe(ctx, rw, cc)
+	return xnet.Pipe(ctx, rw, cc, xnet.WithReadTimeout(h.IdleTimeout))
 }
