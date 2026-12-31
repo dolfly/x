@@ -167,6 +167,14 @@ type Sniffer struct {
 	// Default: DefaultReadTimeout (30s) if not set.
 	ReadTimeout time.Duration
 
+	// IdleTimeout is the idle read timeout applied to each direction of
+	// the pass-through relay (xnet.Pipe) used by the TLS, redis and
+	// rewrite sniffers once the protocol-specific handshake has completed.
+	// A value of 0 disables the timeout, relying on TCP keepalives and
+	// context cancellation to detect dead connections.
+	// Default: 0 (disabled).
+	IdleTimeout time.Duration
+
 	// Cache, when non-nil, caches upstream HTTP responses. It is shared across
 	// connections (built once per service), so all connections referencing the
 	// same named cache share one store.

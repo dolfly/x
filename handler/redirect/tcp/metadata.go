@@ -20,6 +20,13 @@ type metadata struct {
 	// handlers), because redirect/tcp has no protocol handshake.
 	// 0 or negative defaults to 15s.
 	readTimeout time.Duration
+	// idleTimeout is the idle read timeout applied to each direction of
+	// the bidirectional pipe (xnet.Pipe) during raw forwarding and the
+	// sniffing pass-through relay. A value of 0 or negative disables the
+	// timeout entirely, relying on TCP keepalives and context cancellation
+	// to detect dead connections.
+	// Default: 0 (disabled).
+	idleTimeout time.Duration
 	tproxy      bool
 
 	sniffing                    bool
@@ -42,6 +49,12 @@ func (h *redirectHandler) parseMetadata(md mdata.Metadata) (err error) {
 	if h.md.readTimeout <= 0 {
 		h.md.readTimeout = 15 * time.Second
 	}
+
+	h.md.idleTimeout = mdutil.GetDuration(md, "idleTimeout")
+	if h.md.idleTimeout < 0 {
+		h.md.idleTimeout = 0
+	}
+
 	h.md.tproxy = mdutil.GetBool(md, "tproxy")
 
 	h.md.sniffing = mdutil.GetBool(md, "sniffing")

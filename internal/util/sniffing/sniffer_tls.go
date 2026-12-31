@@ -114,7 +114,7 @@ func (h *Sniffer) HandleTLS(ctx context.Context, network string, conn net.Conn, 
 
 	ictx.SessionFromContext(ctx).Start(*ro)
 	log.Infof("%s <-> %s", ro.RemoteAddr, ro.Host)
-	xnet.Pipe(ctx, conn, cc)
+	xnet.Pipe(ctx, conn, cc, xnet.WithReadTimeout(h.IdleTimeout))
 	log.WithFields(map[string]any{
 		"duration": time.Since(ro.Time),
 	}).Infof("%s >-< %s", ro.RemoteAddr, ro.Host)
