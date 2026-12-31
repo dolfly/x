@@ -29,7 +29,13 @@ func (t *fakeTransport) Handshake(ctx context.Context, conn net.Conn) (net.Conn,
 }
 
 func (t *fakeTransport) Connect(ctx context.Context, conn net.Conn, network, address string) (net.Conn, error) {
-	return nil, nil
+	// Mirror the direct connector: drop the transport conn and dial the
+	// target address directly, so probeNode's end-to-end Connect step can
+	// reach a probe target distinct from the node addr.
+	if conn != nil {
+		conn.Close()
+	}
+	return t.dialer.DialContext(ctx, network, address)
 }
 
 func (t *fakeTransport) Bind(ctx context.Context, conn net.Conn, network, address string, opts ...connector.BindOption) (net.Listener, error) {

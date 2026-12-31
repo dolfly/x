@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"time"
 
 	"github.com/dolfly/core/chain"
 )
@@ -18,6 +19,7 @@ type HTTPProber struct {
 	Host           string
 	Headers        map[string]string
 	ExpectedStatus int
+	Timeout        time.Duration
 }
 
 func NewHTTPProber(cfg *chain.ProbeConfig) *HTTPProber {
@@ -33,11 +35,16 @@ func NewHTTPProber(cfg *chain.ProbeConfig) *HTTPProber {
 	if expected == 0 {
 		expected = http.StatusOK
 	}
+	timeout := cfg.Timeout
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
 	return &HTTPProber{
 		Path:           path,
 		Host:           host,
 		Headers:        cfg.HTTPHeaders,
 		ExpectedStatus: expected,
+		Timeout:        timeout,
 	}
 }
 
@@ -49,6 +56,15 @@ func (p *HTTPProber) Probe(conn net.Conn) error {
 		req += fmt.Sprintf("%s: %s\r\n", k, v)
 	}
 	req += "Connection: close\r\n\r\n"
+
+	// Bound the whole HTTP exchange: a tunnel node that completes the connect
+	// handshake but then never answers must fail the probe instead of blocking
+	// it forever (and leaking the probe goroutine + connection).
+	if p.Timeout > 0 {
+		if err := conn.SetDeadline(time.Now().Add(p.Timeout)); err != nil {
+			return fmt.Errorf("http probe set deadline: %w", err)
+		}
+	}
 
 	if _, err := fmt.Fprint(conn, req); err != nil {
 		return fmt.Errorf("http probe write: %w", err)
