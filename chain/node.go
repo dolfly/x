@@ -87,6 +87,21 @@ func probeNode(node *chain.Node, cfg *chain.ProbeConfig, log logger.Logger) {
 		return
 	}
 
+	// Connect through the node to the probe target so the check exercises the
+	// data plane end to end: a node that accepts but forwards nothing now
+	// fails the probe instead of passing on dial+handshake alone.
+	addr := cfg.Addr
+	if addr == "" {
+		addr = node.Addr
+	}
+	if cc, err3 := tr.Connect(ctx, conn, "tcp", addr); err3 == nil {
+		conn = cc
+	} else {
+		conn.Close()
+		recordProbe(node, false, time.Since(start), err3.Error(), log)
+		return
+	}
+
 	latency := time.Since(start)
 	if cfg.Type == chain.ProbeTypeHTTP {
 		err = probe.NewHTTPProber(cfg).Probe(conn)
