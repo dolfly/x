@@ -1,6 +1,7 @@
 package probe
 
 import (
+	"io"
 	"net"
 	"net/http"
 	"testing"
@@ -84,6 +85,52 @@ func TestHTTPProber(t *testing.T) {
 			t.Fatal("expected error on closed connection, got nil")
 		}
 	})
+}
+
+// TestHTTPProberReadTimeout guards the DO-851 regression: a peer that accepts
+// the connection but never sends an HTTP response must make Probe return an
+// error (bounded by Timeout) instead of blocking forever on ReadResponse.
+func TestHTTPProberReadTimeout(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		// Consume the request so the client's write completes, then hold the
+		// connection open without ever writing a response.
+		buf := make([]byte, 1024)
+		_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
+		_, _ = c.Read(buf)
+		_ = c.SetReadDeadline(time.Time{})
+		_, _ = io.Copy(io.Discard, c) // exits when the client closes
+	}()
+
+	conn, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+
+	p := NewHTTPProber(&chain.ProbeConfig{
+		HTTPPath:       "/",
+		ExpectedStatus: http.StatusOK,
+		Timeout:        100 * time.Millisecond,
+	})
+
+	start := time.Now()
+	if err := p.Probe(conn); err == nil {
+		t.Fatal("expected timeout error when peer never responds, got nil")
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("probe blocked past deadline: took %v", elapsed)
+	}
 }
 
 // singleConnListener is a net.Listener that returns a single pre-established
